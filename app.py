@@ -16,6 +16,18 @@ SCREENSHOT_DIR = ROOT / "screenshots"
 REPORT_DIR = ROOT / "reports"
 SAMSUNG_DRIVER_URL = "https://developer.samsung.com/android-usb-driver"
 
+# scrcpy requiere Android 5.0 (API 21) o superior.
+SCRCPY_MIN_SDK = 21
+
+# Enlaces a herramientas del fabricante para el caso "sin depuracion USB".
+VENDOR_LINKS = {
+    "Samsung Smart Switch": "https://www.samsung.com/us/support/owners/app/smart-switch",
+    "Samsung Find My Mobile": "https://findmymobile.samsung.com/",
+    "Google Find My Device": "https://www.google.com/android/find",
+    "Xiaomi Mi PC Suite": "https://www.mi.com/global/pc-suite",
+    "Huawei HiSuite": "https://consumer.huawei.com/en/support/hisuite/",
+}
+
 COMMON_ANDROID_DIRS = [
     "/sdcard/DCIM",
     "/sdcard/Pictures",
@@ -72,6 +84,7 @@ def stamp() -> str:
 class Tooling:
     def __init__(self) -> None:
         self.adb = find_executable("adb", [ROOT / "tools" / "platform-tools" / "adb.exe", ROOT / "tools" / "adb.exe"])
+        self.fastboot = find_executable("fastboot", [ROOT / "tools" / "platform-tools" / "fastboot.exe", ROOT / "tools" / "fastboot.exe"])
         self.scrcpy = find_executable("scrcpy", [ROOT / "tools" / "scrcpy" / "scrcpy.exe", ROOT / "tools" / "scrcpy.exe"])
         self.java = find_executable("java", [ROOT / "tools" / "java" / "bin" / "java.exe"])
         self.androidscreencast = ROOT / "tools" / "androidscreencast" / "androidscreencast.jar"
@@ -80,6 +93,11 @@ class Tooling:
         if not self.adb:
             raise FileNotFoundError("No se encontro adb.exe")
         return subprocess.run([str(self.adb), *args], capture_output=True, text=text, timeout=timeout, startupinfo=startupinfo())
+
+    def run_fastboot(self, args: list[str], timeout: int = 12) -> subprocess.CompletedProcess:
+        if not self.fastboot:
+            raise FileNotFoundError("No se encontro fastboot.exe")
+        return subprocess.run([str(self.fastboot), *args], capture_output=True, text=True, timeout=timeout, startupinfo=startupinfo())
 
     def run_ps(self, script: str, timeout: int = 20) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -97,6 +115,7 @@ class RescueApp(tk.Tk):
         self.tooling = Tooling()
         self.device_state: str | None = None
         self.device_id: str | None = None
+        self.sdk_level: int | None = None
         self.messages: queue.Queue[tuple[str, object]] = queue.Queue()
         self.screenshot_image: tk.PhotoImage | None = None
         self.screenshot_size: tuple[int, int] | None = None
@@ -150,12 +169,14 @@ class RescueApp(tk.Tk):
         self.tab_control = ttk.Frame(self.tabs, padding=12)
         self.tab_capture = ttk.Frame(self.tabs, padding=12)
         self.tab_backup = ttk.Frame(self.tabs, padding=12)
+        self.tab_nodebug = ttk.Frame(self.tabs, padding=12)
         self.tab_diag = ttk.Frame(self.tabs, padding=12)
         self.tab_tools = ttk.Frame(self.tabs, padding=12)
         self.tab_log = ttk.Frame(self.tabs, padding=12)
         for title, tab in [
             ("Estado", self.tab_status), ("Control", self.tab_control), ("Captura", self.tab_capture),
-            ("Backup", self.tab_backup), ("Diagnostico", self.tab_diag), ("Herramientas", self.tab_tools),
+            ("Backup", self.tab_backup), ("Sin depuracion", self.tab_nodebug),
+            ("Diagnostico", self.tab_diag), ("Herramientas", self.tab_tools),
             ("Registro", self.tab_log),
         ]:
             self.tabs.add(tab, text=title)
@@ -163,6 +184,7 @@ class RescueApp(tk.Tk):
         self.build_control_tab()
         self.build_capture_tab()
         self.build_backup_tab()
+        self.build_nodebug_tab()
         self.build_diag_tab()
         self.build_tools_tab()
         self.build_log_tab()
@@ -286,6 +308,88 @@ class RescueApp(tk.Tk):
         ttk.Label(folders, text="Carpetas incluidas", style="CardTitle.TLabel").pack(anchor="w")
         ttk.Label(folders, text="\n".join(COMMON_ANDROID_DIRS), style="CardText.TLabel", justify="left").pack(anchor="w", pady=(8, 0))
 
+    def build_nodebug_tab(self) -> None:
+        tab = self.tab_nodebug
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(2, weight=1)
+
+        intro = self.card(tab)
+        intro.grid(row=0, column=0, sticky="ew")
+        intro.columnconfigure(0, weight=1)
+        ttk.Label(intro, text="Rescate sin depuracion USB", style="CardTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            intro,
+            text=(
+                "Si la depuracion USB nunca se activo, ADB no puede ver el telefono y no se puede activar a distancia. "
+                "Pero todavia hay rutas para recuperar datos sin ADB. Probalas en este orden:"
+            ),
+            style="CardText.TLabel", wraplength=980, justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(8, 0))
+
+        mtp = self.card(tab)
+        mtp.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        for i in range(3):
+            mtp.columnconfigure(i, weight=1)
+        ttk.Label(mtp, text="1) MTP / Almacenamiento (no necesita depuracion)", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(
+            mtp,
+            text=(
+                "Si el telefono se puede desbloquear (PIN, o ya esta desbloqueado), al conectarlo aparece en el Explorador "
+                "como dispositivo portatil. Desde ahi se copian DCIM, Download, WhatsApp, etc. sin ADB. En equipos antiguos "
+                "muchas veces aparece incluso bloqueado, a veces como unidad extraible (modo USB Mass Storage)."
+            ),
+            style="CardText.TLabel", wraplength=980, justify="left",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 10))
+        ttk.Button(mtp, text="Buscar telefono (MTP/USB)", command=self.detect_portable_devices).grid(row=2, column=0, sticky="ew", padx=(0, 6))
+        ttk.Button(mtp, text="Abrir 'Este equipo'", command=self.open_this_pc).grid(row=2, column=1, sticky="ew", padx=6)
+        ttk.Button(mtp, text="Abrir drivers Samsung", command=lambda: webbrowser.open(SAMSUNG_DRIVER_URL)).grid(row=2, column=2, sticky="ew", padx=(6, 0))
+
+        result = self.card(tab)
+        result.grid(row=2, column=0, sticky="nsew", pady=(12, 0))
+        result.rowconfigure(1, weight=1)
+        result.columnconfigure(0, weight=1)
+        ttk.Label(result, text="Dispositivos portatiles / recovery / fastboot detectados", style="CardTitle.TLabel").grid(row=0, column=0, sticky="w")
+        self.nodebug_text = tk.Text(result, wrap="word", borderwidth=0, height=8, bg="#0f172a", fg="#e2e8f0", insertbackground="#e2e8f0")
+        self.nodebug_text.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+        self.nodebug_text.insert("end", "Presiona 'Buscar telefono' para listar lo que Windows ve sin ADB.")
+
+        otg = self.card(tab)
+        otg.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        for i in range(2):
+            otg.columnconfigure(i, weight=1)
+        ttk.Label(otg, text="2) Raton por OTG (para pantalla rota sin depuracion)", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            otg,
+            text=(
+                "Con un adaptador USB-OTG y un mouse comun se controla el telefono aunque el tactil no responda:\n"
+                "  a) Conecta el adaptador OTG al telefono y un mouse USB.\n"
+                "  b) Aparece un puntero en pantalla. Con el desbloquea (mete el PIN) y entra a Ajustes.\n"
+                "  c) Activa Opciones de desarrollador (toca 7 veces el numero de compilacion) y luego 'Depuracion USB'.\n"
+                "  d) Conecta a la PC, acepta la huella RSA con el mouse y vuelve a 'Estado' -> Actualizar.\n"
+                "Si el tactil funciona a medias, un teclado USB por OTG tambien sirve para meter el PIN."
+            ),
+            style="CardText.TLabel", wraplength=980, justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        vendor = self.card(tab)
+        vendor.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        cols = max(1, len(VENDOR_LINKS))
+        for i in range(cols):
+            vendor.columnconfigure(i, weight=1)
+        ttk.Label(vendor, text="3) Herramientas del fabricante y recovery/fastboot", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=cols, sticky="w")
+        ttk.Label(
+            vendor,
+            text=(
+                "Smart Switch / Find My Mobile / Mi PC Suite pueden copiar o controlar sin depuracion USB (suelen requerir "
+                "una sesion previa o cuenta del fabricante). Como ultimo recurso, revisa si el telefono entra en modo recovery "
+                "o fastboot."
+            ),
+            style="CardText.TLabel", wraplength=980, justify="left",
+        ).grid(row=1, column=0, columnspan=cols, sticky="w", pady=(8, 10))
+        for i, (name, url) in enumerate(VENDOR_LINKS.items()):
+            ttk.Button(vendor, text=name, command=lambda u=url: webbrowser.open(u)).grid(row=2, column=i, sticky="ew", padx=(0 if i == 0 else 6, 0), pady=(0, 6))
+        ttk.Button(vendor, text="Detectar recovery / fastboot", command=self.detect_recovery_fastboot).grid(row=3, column=0, columnspan=cols, sticky="ew", pady=(4, 0))
+
     def build_diag_tab(self) -> None:
         tab = self.tab_diag
         tab.rowconfigure(1, weight=1)
@@ -359,6 +463,7 @@ class RescueApp(tk.Tk):
                 elif kind == "battery": self.battery_var.set(value)
                 elif kind == "storage": self.storage_var.set(value)
                 elif kind == "diag": self.set_diagnostic(value)
+                elif kind == "nodebug": self.set_nodebug(value)
                 elif kind == "shot": self.load_screenshot(Path(value))
                 else: self.write_log(value)
         except queue.Empty:
@@ -368,6 +473,10 @@ class RescueApp(tk.Tk):
     def set_diagnostic(self, text: str) -> None:
         self.diagnostic_text.delete("1.0", "end")
         self.diagnostic_text.insert("end", text)
+
+    def set_nodebug(self, text: str) -> None:
+        self.nodebug_text.delete("1.0", "end")
+        self.nodebug_text.insert("end", text)
 
     def tool_path(self, path: Path) -> str:
         return str(path) if path.exists() else "No encontrado"
@@ -399,22 +508,33 @@ class RescueApp(tk.Tk):
         if not devices:
             self.device_id = None
             self.device_state = None
+            self.sdk_level = None
             for kind in ["device", "model", "android", "battery", "storage"]:
                 self.post(kind, "-")
             self.post("status", "Sin dispositivo")
-            self.post("next", "Proba otro cable USB de datos, otro puerto, drivers Samsung o conexion directa a la PC.")
+            self.post("next", "ADB no ve el telefono. Si nunca activaste depuracion USB, ADB no es el camino: ve a la pestaña 'Sin depuracion' para rescatar por MTP, raton OTG o herramientas del fabricante. Tambien proba otro cable de datos, otro puerto o drivers Samsung.")
             self.post("log", "ADB no detecta ningun dispositivo Android.")
             return
         self.device_id, self.device_state, details = devices[0]
         self.post("device", f"{self.device_id} ({self.device_state}) {details}".strip())
         if self.device_state == "device":
             props = self.collect_props()
+            try:
+                self.sdk_level = int(props.get("SDK", "") or 0) or None
+            except ValueError:
+                self.sdk_level = None
             self.post("model", props.get("Modelo", "-") or "-")
-            self.post("android", props.get("Android", "-") or "-")
+            android_label = props.get("Android", "-") or "-"
+            if self.sdk_level:
+                android_label = f"{android_label} (API {self.sdk_level})"
+            self.post("android", android_label)
             self.post("battery", self.battery_summary())
             self.post("storage", self.storage_summary())
             self.post("status", "Listo")
-            self.post("next", "ADB esta autorizado. Ya podes usar scrcpy, capturas interactivas, taps, swipes o backup.")
+            if self.sdk_level and self.sdk_level < SCRCPY_MIN_SDK:
+                self.post("next", f"ADB autorizado, pero este Android es antiguo (API {self.sdk_level} < {SCRCPY_MIN_SDK}). scrcpy no funciona aqui: usa capturas interactivas, AndroidScreencast o backup directo.")
+            else:
+                self.post("next", "ADB esta autorizado. Ya podes usar scrcpy, capturas interactivas, taps, swipes o backup.")
             self.post("log", f"Dispositivo autorizado: {props.get('Modelo', '-')}, Android {props.get('Android', '-')}")
         elif self.device_state == "unauthorized":
             self.post("status", "No autorizado")
@@ -493,6 +613,13 @@ class RescueApp(tk.Tk):
 
     def open_scrcpy(self) -> None:
         if not self.ensure_ready(need_scrcpy=True):
+            return
+        if self.sdk_level and self.sdk_level < SCRCPY_MIN_SDK:
+            messagebox.showwarning(
+                APP_TITLE,
+                f"Este Android es API {self.sdk_level} y scrcpy requiere API {SCRCPY_MIN_SDK} (Android 5.0).\n\n"
+                "Para este equipo usa el visor por capturas, AndroidScreencast o el backup directo por ADB.",
+            )
             return
         try:
             subprocess.Popen([str(self.tooling.scrcpy), "--stay-awake", "--window-title", APP_TITLE], cwd=str(ROOT), startupinfo=startupinfo())
@@ -606,15 +733,31 @@ class RescueApp(tk.Tk):
     def _capture_worker(self) -> None:
         SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
         path = SCREENSHOT_DIR / f"screen-{stamp()}.png"
+        # Camino moderno: exec-out (un solo paso, sin escribir en el telefono).
         try:
             result = self.tooling.run_adb(["exec-out", "screencap", "-p"], timeout=30, text=False)
-            if result.returncode != 0 or not result.stdout:
-                err = result.stderr.decode("utf-8", errors="replace") if result.stderr else "sin datos"
-                self.post("log", f"No pude capturar pantalla: {err}")
+            if result.returncode == 0 and result.stdout:
+                path.write_bytes(result.stdout)
+                self.post("shot", str(path))
+                self.post("log", f"Captura guardada: {path}")
                 return
-            path.write_bytes(result.stdout)
+        except Exception as exc:
+            self.post("log", f"exec-out no disponible ({exc}); probando metodo para Android antiguo.")
+        # Fallback para Android/ADB antiguos sin exec-out: screencap a /sdcard + pull.
+        remote = "/sdcard/android-rescue-screen.png"
+        try:
+            cap = self.tooling.run_adb(["shell", "screencap", "-p", remote], timeout=30)
+            if cap.returncode != 0:
+                self.post("log", f"No pude capturar pantalla: {(cap.stderr or cap.stdout).strip() or 'sin datos'}")
+                return
+            pull = self.tooling.run_adb(["pull", remote, str(path)], timeout=60, text=False)
+            self.tooling.run_adb(["shell", "rm", "-f", remote], timeout=10)
+            if not path.exists() or path.stat().st_size == 0:
+                err = pull.stderr.decode("utf-8", errors="replace") if pull.stderr else "sin datos"
+                self.post("log", f"No pude descargar la captura: {err}")
+                return
             self.post("shot", str(path))
-            self.post("log", f"Captura guardada: {path}")
+            self.post("log", f"Captura guardada (modo antiguo): {path}")
         except Exception as exc:
             self.post("log", f"No pude capturar pantalla: {exc}")
 
@@ -738,6 +881,7 @@ class RescueApp(tk.Tk):
         lines = [
             "Herramientas:",
             f"- ADB: {tools.adb or 'No encontrado'}",
+            f"- fastboot: {tools.fastboot or 'No encontrado'}",
             f"- scrcpy: {tools.scrcpy or 'No encontrado'}",
             f"- Java: {tools.java or 'No encontrado'}",
             f"- AndroidScreencast: {self.tool_path(tools.androidscreencast)}",
@@ -765,6 +909,78 @@ class RescueApp(tk.Tk):
         if include_windows:
             lines.extend(["Dispositivos USB/Windows:", self.windows_usb_devices(), "", "Lectura rapida:", self.advice()])
         return lines
+
+    def detect_portable_devices(self) -> None:
+        self.post("nodebug", "Buscando telefono por MTP/USB (sin ADB)...")
+        threading.Thread(target=self._portable_worker, daemon=True).start()
+
+    def _portable_worker(self) -> None:
+        if os.name != "nt":
+            self.post("nodebug", "La deteccion MTP/USB solo esta disponible en Windows.")
+            return
+        # Dispositivos portatiles (MTP/WPD) y unidades extraibles, que no dependen de ADB.
+        script = """
+        $out = @()
+        $wpd = Get-PnpDevice -PresentOnly -Class WPD -ErrorAction SilentlyContinue |
+          Select-Object Status, FriendlyName
+        if ($wpd) { $out += '== Dispositivos portatiles (MTP/MTP) =='; $out += ($wpd | Format-Table -AutoSize | Out-String) }
+        else { $out += '== Dispositivos portatiles (MTP) ==' ; $out += 'Ninguno. Desbloquea el telefono y elige "Transferir archivos / MTP" en la notificacion USB.' }
+        $rem = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' -ErrorAction SilentlyContinue |
+          Select-Object DeviceID, VolumeName, @{N='GB';E={[math]::Round($_.Size/1GB,1)}}
+        $out += ''
+        if ($rem) { $out += '== Unidades extraibles (USB Mass Storage) =='; $out += ($rem | Format-Table -AutoSize | Out-String) }
+        else { $out += '== Unidades extraibles ==' ; $out += 'Ninguna unidad extraible con letra.' }
+        $out -join [Environment]::NewLine
+        """
+        try:
+            result = self.tooling.run_ps(script, timeout=25)
+            text = (result.stdout + result.stderr).strip() or "Sin salida."
+        except Exception as exc:
+            text = f"No pude consultar Windows: {exc}"
+        guide = (
+            "\n\nQue hacer:\n"
+            "- Si aparece el telefono como dispositivo portatil, abrelo en 'Este equipo' y copia las carpetas.\n"
+            "- Si no aparece, desbloquea el telefono (raton OTG si la pantalla esta rota) y en la notificacion USB elige 'Transferir archivos (MTP)'.\n"
+            "- Si aparece como unidad con letra, copialo como un pendrive normal."
+        )
+        self.post("nodebug", text + guide)
+        self.post("log", "Deteccion MTP/USB completada.")
+
+    def open_this_pc(self) -> None:
+        try:
+            subprocess.Popen(["explorer.exe", "shell:MyComputerFolder"], startupinfo=startupinfo())
+            self.write_log("Abriendo 'Este equipo'.")
+        except Exception as exc:
+            messagebox.showerror(APP_TITLE, f"No pude abrir 'Este equipo':\n{exc}")
+
+    def detect_recovery_fastboot(self) -> None:
+        self.post("nodebug", "Buscando dispositivos en recovery / fastboot...")
+        threading.Thread(target=self._recovery_fastboot_worker, daemon=True).start()
+
+    def _recovery_fastboot_worker(self) -> None:
+        lines = ["== Estados ADB (incluye recovery/sideload) =="]
+        try:
+            adb_out = self.tooling.run_adb(["devices"], timeout=10).stdout.strip()
+            lines.append(adb_out or "Sin salida.")
+        except Exception as exc:
+            lines.append(f"ADB no disponible: {exc}")
+        lines.append("")
+        lines.append("== Dispositivos fastboot ==")
+        if self.tooling.fastboot:
+            try:
+                fb = self.tooling.run_fastboot(["devices"], timeout=10).stdout.strip()
+                lines.append(fb or "Ninguno. (Sin equipos en modo fastboot/bootloader.)")
+            except Exception as exc:
+                lines.append(f"Error con fastboot: {exc}")
+        else:
+            lines.append("fastboot.exe no encontrado en tools\\platform-tools.")
+        lines.append("")
+        lines.append(
+            "Nota: recovery y fastboot solo dan acceso a datos del usuario si el equipo ya tenia "
+            "depuracion/permisos o un recovery personalizado (TWRP). No saltan el cifrado ni el bloqueo."
+        )
+        self.post("nodebug", "\n".join(lines))
+        self.post("log", "Deteccion recovery/fastboot completada.")
 
     def windows_usb_devices(self) -> str:
         if os.name != "nt":

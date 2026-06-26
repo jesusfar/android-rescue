@@ -43,6 +43,16 @@ run.bat
 - Backup rapido de carpetas comunes: DCIM, Pictures, Download, Documents, Movies, Music y WhatsApp Media.
 - Reporte tecnico con modelo, Android, bateria, almacenamiento, herramientas y dispositivos USB vistos por Windows.
 - Plan B con AndroidScreencast si existe el `.jar` y Java esta instalado.
+- Soporte para Android antiguo: detecta el nivel de API, bloquea `scrcpy` por debajo de Android 5.0 (API 21) con aviso claro y captura pantalla con metodo alternativo (`screencap` + `pull`) cuando `exec-out` no existe.
+- Pestaña **Sin depuracion** para telefonos donde nunca se activo la depuracion USB: deteccion de dispositivos MTP/USB y unidades extraibles sin ADB, guia de raton por OTG, enlaces a herramientas del fabricante y deteccion de recovery/fastboot.
+
+## Telefonos antiguos o sin depuracion USB
+
+- **Android antiguo (< 5.0):** la app sigue funcionando para captura y backup por ADB; `scrcpy` queda deshabilitado automaticamente y se recomienda el visor por capturas o AndroidScreencast.
+- **Depuracion USB nunca activada:** ADB no puede ver el telefono y **no se puede activar a distancia**. Usa la pestaña `Sin depuracion` en este orden:
+  1. **MTP / Almacenamiento:** si el telefono se puede desbloquear, aparece en el Explorador como dispositivo portatil y se copian las carpetas sin ADB.
+  2. **Raton por OTG:** un adaptador USB-OTG + mouse permite controlar la pantalla rota para desbloquear y activar la depuracion USB.
+  3. **Herramientas del fabricante / recovery-fastboot** como ultimo recurso.
 
 ## Estados posibles
 
